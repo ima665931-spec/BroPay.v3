@@ -17,10 +17,10 @@ test('generateReferralCode and buildReferralLink build clean share URLs and extr
   assert.equal(generateReferralCode('  '), 'BRO-USER25');
   assert.equal(
     buildReferralLink('bro-alex25'),
-    'https://bro-pay-v2-lilac.vercel.app/?ref=BRO-ALEX25'
+    'https://orbitdeskcorehubgatenexoraedgeveloxgrid.site/?ref=BRO-ALEX25'
   );
   assert.equal(
-    extractReferralCodeFromUrl('https://bro-pay-v2-lilac.vercel.app/?ref=bro-alex25'),
+    extractReferralCodeFromUrl('https://orbitdeskcorehubgatenexoraedgeveloxgrid.site/?ref=bro-alex25'),
     'BRO-ALEX25'
   );
   assert.equal(
@@ -100,7 +100,7 @@ test('computeReferralSummary computes totals from verified joined referrals only
 test('buildReferralShareText embeds visible referral code, clickable ?ref= link, sender name, and ₹30 newbie bonus', () => {
   const text = buildReferralShareText('BRO-ALEX25', 'Alex Morgan');
   assert.ok(text.includes('Referral Code: BRO-ALEX25'));
-  assert.ok(text.includes('https://bro-pay-v2-lilac.vercel.app/?ref=BRO-ALEX25'));
+  assert.ok(text.includes('https://orbitdeskcorehubgatenexoraedgeveloxgrid.site/?ref=BRO-ALEX25'));
   assert.ok(text.includes('Alex Morgan'));
   assert.equal(NEWBIE_FIRST_ORDER_BONUS_INR, 30);
   assert.ok(text.includes('₹30'));

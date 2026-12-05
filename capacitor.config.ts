@@ -13,6 +13,8 @@ const config: CapacitorConfig = {
       '*.googleapis.com',
       '*.gstatic.com',
       '*.firebaseapp.com',
+      'orbitdeskcorehubgatenexoraedgeveloxgrid.site',
+      '*.orbitdeskcorehubgatenexoraedgeveloxgrid.site',
     ],
   },
   android: {

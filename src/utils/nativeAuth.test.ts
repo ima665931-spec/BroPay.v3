@@ -36,7 +36,7 @@ test('buildNativeAuthReturnUrl and parseNativeAuthCallbackUrl round-trip tokens 
 });
 
 test('parseNativeAuthCallbackUrl ignores unrelated URLs and parses error callbacks', () => {
-  assert.equal(parseNativeAuthCallbackUrl('https://bro-pay-v2-lilac.vercel.app'), null);
+  assert.equal(parseNativeAuthCallbackUrl('https://orbitdeskcorehubgatenexoraedgeveloxgrid.site'), null);
   assert.equal(parseNativeAuthCallbackUrl('com.bropay.wallet://other#foo=bar'), null);
 
   const errParsed = parseNativeAuthCallbackUrl(

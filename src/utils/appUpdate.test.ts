@@ -143,6 +143,6 @@ test('compareSemver, formatApkSizeMb, and buildShareInviteMessage behave cleanly
   assert.equal(formatApkSizeMb(7_340_032), '7.0 MB');
   assert.equal(formatApkSizeMb(null), null);
   const msg = buildShareInviteMessage();
-  assert.ok(msg.includes('https://bro-pay-v2-lilac.vercel.app'));
+  assert.ok(msg.includes('https://orbitdeskcorehubgatenexoraedgeveloxgrid.site'));
   assert.ok(msg.includes('BroPay-Android.apk'));
 });

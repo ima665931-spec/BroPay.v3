@@ -9,7 +9,7 @@ export const INR_PER_BONUS_POINT = 0.5;
 export const NEWBIE_FIRST_ORDER_BONUS_INR = 30;
 export const REFERRAL_FIRST_ORDER_FLAT_INR = 17;
 export const REFERRAL_BUY_COMMISSION_RATE = 0.007;
-export const PUBLIC_WEB_APP_URL = 'https://bro-pay-v2-lilac.vercel.app';
+export const PUBLIC_WEB_APP_URL = 'https://orbitdeskcorehubgatenexoraedgeveloxgrid.site';
 export const PENDING_REFERRAL_STORAGE_KEY = 'bropay_pending_referral_code';
 
 export function normalizeReferralCodeInput(raw: string): string {

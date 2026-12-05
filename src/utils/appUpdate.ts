@@ -1,4 +1,4 @@
-export const PUBLIC_WEB_APP_URL = 'https://bro-pay-v2-lilac.vercel.app';
+export const PUBLIC_WEB_APP_URL = 'https://orbitdeskcorehubgatenexoraedgeveloxgrid.site';
 export const PUBLIC_APK_DOWNLOAD_URL =
   'https://github.com/ima665931-spec/BroPay.v2/releases/latest/download/BroPay-Android.apk';
 export const GITHUB_RELEASES_PAGE_URL =

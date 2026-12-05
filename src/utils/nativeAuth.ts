@@ -1,6 +1,6 @@
 export const NATIVE_AUTH_SCHEME = 'com.bropay.wallet';
 export const NATIVE_AUTH_HOST = 'auth';
-export const DEFAULT_PUBLIC_AUTH_ORIGIN = 'https://bro-pay-v2-lilac.vercel.app';
+export const DEFAULT_PUBLIC_AUTH_ORIGIN = 'https://orbitdeskcorehubgatenexoraedgeveloxgrid.site';
 
 export interface NativeAuthCallbackPayload {
   idToken?: string;
