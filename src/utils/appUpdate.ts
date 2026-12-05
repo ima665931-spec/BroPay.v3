@@ -1,14 +1,14 @@
 export const PUBLIC_WEB_APP_URL = 'https://orbitdeskcorehubgatenexoraedgeveloxgrid.site';
 export const PUBLIC_APK_DOWNLOAD_URL =
-  'https://github.com/ima665931-spec/BroPay.v2/releases/latest/download/BroPay-Android.apk';
+  'https://github.com/ima665931-spec/BroPay.v3/releases/latest/download/BroPay-Android.apk';
 export const GITHUB_RELEASES_PAGE_URL =
-  'https://github.com/ima665931-spec/BroPay.v2/releases/latest';
+  'https://github.com/ima665931-spec/BroPay.v3/releases/latest';
 export const GITHUB_LATEST_RELEASE_API =
-  'https://api.github.com/repos/ima665931-spec/BroPay.v2/releases/tags/latest';
+  'https://api.github.com/repos/ima665931-spec/BroPay.v3/releases/tags/latest';
 export const VERSION_MANIFEST_PATH = '/version.json';
 
 const GITHUB_RELEASE_CACHE_KEY = 'bropay_github_release_cache_v1';
-const GITHUB_RELEASE_CACHE_TTL_MS = 10 * 60 * 1000;
+const GITHUB_RELEASE_CACHE_TTL_MS = 60 * 1000;
 
 export interface RemoteVersionManifest {
   version: string;
@@ -62,7 +62,7 @@ export function getCurrentWebVersion(): string {
   } catch {
     // Fallback when executed outside Vite (e.g. Node unit tests)
   }
-  return '1.0.1';
+  return '1.1.0';
 }
 
 export function getCurrentWebBuildId(): string {
@@ -106,7 +106,7 @@ export function parseGithubReleaseBuildInfo(
   const buildNumber = buildMatch ? parseInt(buildMatch[1], 10) : 0;
 
   const versionMatch = combinedText.match(/v(\d+\.\d+\.\d+)/i);
-  const version = versionMatch ? versionMatch[1] : '1.0.1';
+  const version = versionMatch ? versionMatch[1] : '1.1.0';
 
   let downloadUrl = PUBLIC_APK_DOWNLOAD_URL;
   let sizeBytes: number | null = null;
@@ -154,7 +154,7 @@ export function evaluateApkUpdateStatus(input: {
   githubRelease: GithubReleaseBuildInfo | null;
 }): ApkUpdateStatus {
   const installedBuild = Math.max(0, Math.floor(input.installedBuild || 0));
-  const installedVersion = input.installedVersion || '1.0.1';
+  const installedVersion = input.installedVersion || '1.1.0';
   const manifestMinBuild = Math.max(0, Math.floor(input.remoteManifest?.minApkBuild ?? 0));
   const githubBuild = Math.max(0, Math.floor(input.githubRelease?.buildNumber ?? 0));
 

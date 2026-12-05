@@ -19,7 +19,7 @@ test('parseGithubReleaseBuildInfo extracts build number, version, and apk asset 
       {
         name: 'BroPay-Android.apk',
         browser_download_url:
-          'https://github.com/ima665931-spec/BroPay.v2/releases/download/latest/BroPay-Android.apk',
+          'https://github.com/ima665931-spec/BroPay.v3/releases/download/latest/BroPay-Android.apk',
         size: 7_340_032,
       },
     ],
@@ -31,7 +31,7 @@ test('parseGithubReleaseBuildInfo extracts build number, version, and apk asset 
   assert.equal(parsed.sizeBytes, 7_340_032);
   assert.equal(
     parsed.downloadUrl,
-    'https://github.com/ima665931-spec/BroPay.v2/releases/download/latest/BroPay-Android.apk'
+    'https://github.com/ima665931-spec/BroPay.v3/releases/download/latest/BroPay-Android.apk'
   );
 });
 

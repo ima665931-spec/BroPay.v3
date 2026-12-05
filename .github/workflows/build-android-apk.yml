@@ -75,9 +75,10 @@ jobs:
       - name: Read BroPay app version
         id: appmeta
         run: |
-          APP_VERSION=$(node -p "require('./package.json').version || '1.0.1'")
+          APP_VERSION=$(node -p "require('./package.json').version || '1.1.0'")
+          BUILD_NUM=$((10 + ${{ github.run_number }}))
           echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
-          echo "build=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD_NUM" >> "$GITHUB_OUTPUT"
 
       - name: Build production web bundle
         run: npm run build

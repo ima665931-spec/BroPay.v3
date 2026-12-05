@@ -6,7 +6,7 @@ import {defineConfig} from 'vite';
 
 const pkgPath = path.resolve(__dirname, 'package.json');
 const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as {version?: string};
-const appVersion = pkg.version || '1.0.1';
+const appVersion = pkg.version || '1.1.0';
 const webBuildId = `${appVersion}-${Date.now()}`;
 
 export default defineConfig(() => {
@@ -45,9 +45,9 @@ export default defineConfig(() => {
               apkVersion: appVersion,
               minApkBuild,
               apkDownloadUrl:
-                'https://github.com/ima665931-spec/BroPay.v2/releases/latest/download/BroPay-Android.apk',
+                'https://github.com/ima665931-spec/BroPay.v3/releases/latest/download/BroPay-Android.apk',
               releaseNotes:
-                'Includes mandatory in-app APK updater reliability fixes, Android status-bar reward notifications, multi-step guided flows, and upgraded icons.',
+                'Includes Settlement Window upgrade, center Order hub, native Android back-button navigation, and instant in-place APK updates.',
             };
             fs.writeFileSync(
               path.resolve(distDir, 'version.json'),
