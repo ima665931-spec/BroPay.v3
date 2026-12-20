@@ -1,0 +1,316 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: "DM Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #F7F8FA;
+    color: #0A0A0A;
+    color-scheme: light;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: contain;
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  body {
+    overscroll-behavior-y: contain;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button,
+  a,
+  [role="button"] {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html.dark {
+    background-color: #0B0D12;
+    color: #F4F5F7;
+    color-scheme: dark;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+.safe-pt {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-pb {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Night mode surface, gradient, border, and ink overrides preserving #FFD600 gold contrast */
+html.dark body,
+html.dark .bg-\[\#F7F8FA\] {
+  background-color: #0B0D12 !important;
+  color: #F4F5F7;
+}
+
+/* Neutralize light pastel/white gradients so cards stay dark in Night Mode */
+html.dark [class*="from-white "],
+html.dark [class*="from-white/"],
+html.dark [class*="from-amber-50 "],
+html.dark [class*="from-amber-50/"],
+html.dark [class*="from-emerald-50 "],
+html.dark [class*="from-emerald-50/"],
+html.dark [class*="from-slate-50 "],
+html.dark [class*="from-slate-50/"],
+html.dark [class*="from-yellow-50 "],
+html.dark [class*="from-orange-50 "],
+html.dark [class*="via-white"],
+html.dark [class*="to-white"] {
+  background-image: none !important;
+  background-color: #151922 !important;
+}
+
+html.dark .bg-white,
+html.dark .bg-white\/95,
+html.dark .bg-white\/90,
+html.dark .bg-white\/80 {
+  background-color: #151922 !important;
+}
+
+html.dark .bg-neutral-50,
+html.dark .bg-neutral-50\/70,
+html.dark .bg-slate-50 {
+  background-color: #1B202C !important;
+}
+
+html.dark .bg-neutral-100,
+html.dark .bg-slate-100 {
+  background-color: #232A38 !important;
+}
+
+html.dark .bg-neutral-200 {
+  background-color: #2C3445 !important;
+}
+
+html.dark .bg-neutral-300 {
+  background-color: #3B4459 !important;
+}
+
+html.dark .border-neutral-200,
+html.dark .border-neutral-200\/80,
+html.dark .border-neutral-200\/90 {
+  border-color: #2B3242 !important;
+}
+
+html.dark .border-neutral-100 {
+  border-color: #232938 !important;
+}
+
+html.dark .border-neutral-300 {
+  border-color: #363F52 !important;
+}
+
+html.dark .divide-neutral-200 > :not(:last-child),
+html.dark .divide-neutral-100 > :not(:last-child) {
+  border-color: #282F3E !important;
+}
+
+html.dark .text-neutral-950,
+html.dark .text-neutral-900 {
+  color: #F8FAFC !important;
+}
+
+html.dark .text-neutral-800 {
+  color: #E2E8F0 !important;
+}
+
+html.dark .text-neutral-700 {
+  color: #CBD5E1 !important;
+}
+
+html.dark .text-neutral-600 {
+  color: #94A3B8 !important;
+}
+
+html.dark .text-neutral-500,
+html.dark .text-neutral-400 {
+  color: #8A96AC !important;
+}
+
+html.dark .text-amber-600,
+html.dark .text-amber-700,
+html.dark .text-amber-800,
+html.dark .text-amber-900 {
+  color: #FCD34D !important;
+}
+
+html.dark .bg-amber-50,
+html.dark .bg-amber-50\/40,
+html.dark .bg-amber-50\/50,
+html.dark .bg-amber-50\/70,
+html.dark .bg-amber-50\/80,
+html.dark .bg-amber-100,
+html.dark .bg-yellow-50,
+html.dark .bg-orange-50 {
+  background-color: rgba(245, 158, 11, 0.16) !important;
+}
+
+html.dark .border-amber-200,
+html.dark .border-amber-200\/80,
+html.dark .border-amber-300,
+html.dark .border-amber-300\/80,
+html.dark .border-amber-400 {
+  border-color: rgba(251, 191, 36, 0.36) !important;
+}
+
+html.dark .bg-emerald-50,
+html.dark .bg-emerald-50\/60,
+html.dark .bg-emerald-50\/70,
+html.dark .bg-emerald-50\/80,
+html.dark .bg-emerald-50\/90,
+html.dark .bg-emerald-100 {
+  background-color: rgba(16, 185, 129, 0.16) !important;
+}
+
+html.dark .border-emerald-200,
+html.dark .border-emerald-300 {
+  border-color: rgba(52, 211, 153, 0.34) !important;
+}
+
+html.dark .text-emerald-600,
+html.dark .text-emerald-700,
+html.dark .text-emerald-800,
+html.dark .text-emerald-900,
+html.dark .text-emerald-950 {
+  color: #34D399 !important;
+}
+
+html.dark .bg-red-50,
+html.dark .bg-red-50\/30,
+html.dark .bg-red-50\/70,
+html.dark .bg-red-100 {
+  background-color: rgba(239, 68, 68, 0.16) !important;
+}
+
+html.dark .border-red-200,
+html.dark .border-red-300,
+html.dark .border-red-400 {
+  border-color: rgba(248, 113, 113, 0.38) !important;
+}
+
+html.dark .text-red-600,
+html.dark .text-red-700,
+html.dark .text-red-900 {
+  color: #FCA5A5 !important;
+}
+
+/* Preserve dark crisp ink on gold accent surfaces */
+html.dark .bg-\[\#FFD600\],
+html.dark .bg-\[\#FFD600\] .text-neutral-950,
+html.dark .bg-\[\#FFD600\] .text-neutral-900,
+html.dark .bg-\[\#FFD600\] .text-neutral-800,
+html.dark .bg-\[\#FFD600\] .text-neutral-700 {
+  color: #0A0A0A !important;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Hide visual scrollbars everywhere while keeping touch and wheel scrolling active */
+html,
+body,
+* {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+::-webkit-scrollbar,
+*::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes toggle-zatka {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  18% {
+    transform: translateX(-7px);
+  }
+  36% {
+    transform: translateX(7px);
+  }
+  54% {
+    transform: translateX(-5px);
+  }
+  72% {
+    transform: translateX(4px);
+  }
+  88% {
+    transform: translateX(-2px);
+  }
+}
+
+.animate-toggle-zatka {
+  animation: toggle-zatka 420ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@keyframes tick-circle-pop {
+  0% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes tick-stroke-draw {
+  0% {
+    stroke-dashoffset: 36;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-tick-pop {
+  animation: tick-circle-pop 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-tick-draw {
+  stroke-dasharray: 36;
+  stroke-dashoffset: 36;
+  animation: tick-stroke-draw 380ms cubic-bezier(0.22, 1, 0.36, 1) 140ms forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-tick-pop,
+  .animate-tick-draw {
+    animation: none !important;
+    stroke-dashoffset: 0 !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
