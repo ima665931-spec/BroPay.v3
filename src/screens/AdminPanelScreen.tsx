@@ -61,6 +61,7 @@ import {
 import { formatCurrency } from '../utils/finance';
 import {
   DEFAULT_ORDER_FEED_CONFIG,
+  MAX_VISIBLE_ORDER_COUNT,
   ORDER_COMMISSION_PCT,
   sanitizeOrderFeedConfig,
   type OrderFeedConfig,
@@ -702,7 +703,7 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
       !Number.isFinite(maxCountVal) ||
       minCountVal < 1 ||
       maxCountVal < minCountVal ||
-      maxCountVal > 30 ||
+      maxCountVal > MAX_VISIBLE_ORDER_COUNT ||
       !Number.isFinite(minVal) ||
       !Number.isFinite(maxVal) ||
       minVal < 100 ||
@@ -712,7 +713,7 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
     ) {
       setFeedFeedback({
         kind: 'error',
-        text: 'Check values: order count must be 1–30 (min ≤ max), min INR ₹100–₹5,00,000, and max INR ≥ min up to ₹10,00,000.',
+        text: `Check values: order count must be 1–${MAX_VISIBLE_ORDER_COUNT} (min ≤ max), min INR ₹100–₹5,00,000, and max INR ≥ min up to ₹10,00,000.`,
       });
       return;
     }
@@ -1802,13 +1803,13 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                   htmlFor="admin-feed-min-count"
                   className="block text-xs font-semibold text-neutral-700"
                 >
-                  Min Orders (1–30)
+                  Min Orders (1–{MAX_VISIBLE_ORDER_COUNT})
                 </label>
                 <input
                   id="admin-feed-min-count"
                   type="number"
                   min={1}
-                  max={30}
+                  max={MAX_VISIBLE_ORDER_COUNT}
                   value={feedMinCountStr}
                   onChange={(e) => setFeedMinCountStr(e.target.value)}
                   data-testid="admin-feed-min-count-input"
@@ -1821,13 +1822,13 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                   htmlFor="admin-feed-max-count"
                   className="block text-xs font-semibold text-neutral-700"
                 >
-                  Max Orders (1–30)
+                  Max Orders (1–{MAX_VISIBLE_ORDER_COUNT})
                 </label>
                 <input
                   id="admin-feed-max-count"
                   type="number"
                   min={1}
-                  max={30}
+                  max={MAX_VISIBLE_ORDER_COUNT}
                   value={feedMaxCountStr}
                   onChange={(e) => setFeedMaxCountStr(e.target.value)}
                   data-testid="admin-feed-max-count-input"

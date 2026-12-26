@@ -1938,16 +1938,20 @@ export default function App() {
             await updateDoc(
               userRef,
               stripUndefined({
-                name: existingData.name || displayName,
-                initials: existingData.initials || initials,
-                phone: existingData.phone ?? phone,
-                upiId: existingData.upiId || upiId,
+                name: String(existingData.name || displayName).trim().slice(0, 120) || displayName,
+                initials: String(existingData.initials || initials).trim().slice(0, 4).toUpperCase() || initials,
+                phone: String(existingData.phone ?? phone).trim().slice(0, 32),
+                upiId: String(existingData.upiId || upiId).trim().slice(0, 120) || upiId,
                 photoURL,
                 ipAddress: sessionIp,
                 locationLabel: sessionLocation,
                 ispName: sessionIsp,
+                networkCountryCode: sessionCountryCode,
                 deviceInfo,
-                lastActive,
+                lastActive: lastActive.slice(0, 64),
+                ...(isBootstrapAdmin && existingData.walletFrozen === true
+                  ? { accountStatus: 'active', walletFrozen: false, riskTier: 'Standard' }
+                  : {}),
                 welcomeOfferExpiresAt:
                   existingData.welcomeOfferExpiresAt === undefined
                     ? Date.now() + NEW_USER_BOOST_WINDOW_MS
@@ -1958,7 +1962,7 @@ export default function App() {
           }
         }
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `users/${nextUser.uid}`);
+        console.error(`User profile sync error (users/${nextUser.uid}):`, err);
       }
 
       // Register user's @bropay handle / phone in /recipientLookups for P2P security verification

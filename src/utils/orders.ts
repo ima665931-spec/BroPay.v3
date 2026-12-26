@@ -193,6 +193,8 @@ export const DEFAULT_ORDER_FEED_CONFIG: SanitizedOrderFeedConfig = {
   usdtEnabledNetworks: [...ALL_USDT_NETWORKS],
 };
 
+export const MAX_VISIBLE_ORDER_COUNT = 1000;
+
 export function sanitizeOrderFeedConfig(
   input?: Partial<OrderFeedConfig> | null
 ): SanitizedOrderFeedConfig {
@@ -206,17 +208,17 @@ export function sanitizeOrderFeedConfig(
     Number.isFinite(Number(input.maxVisibleOrderCount));
 
   const parsedCount = hasExplicitCount
-    ? Math.max(1, Math.min(30, Math.round(rawCount)))
+    ? Math.max(1, Math.min(MAX_VISIBLE_ORDER_COUNT, Math.round(rawCount)))
     : DEFAULT_ORDER_FEED_CONFIG.visibleOrderCount;
 
   const rawMinCount = hasMinCount
-    ? Math.max(1, Math.min(30, Math.round(Number(input!.minVisibleOrderCount))))
+    ? Math.max(1, Math.min(MAX_VISIBLE_ORDER_COUNT, Math.round(Number(input!.minVisibleOrderCount))))
     : hasExplicitCount
     ? Math.min(DEFAULT_ORDER_FEED_CONFIG.minVisibleOrderCount, parsedCount)
     : DEFAULT_ORDER_FEED_CONFIG.minVisibleOrderCount;
 
   const rawMaxCount = hasMaxCount
-    ? Math.max(1, Math.min(30, Math.round(Number(input!.maxVisibleOrderCount))))
+    ? Math.max(1, Math.min(MAX_VISIBLE_ORDER_COUNT, Math.round(Number(input!.maxVisibleOrderCount))))
     : hasExplicitCount
     ? Math.max(DEFAULT_ORDER_FEED_CONFIG.maxVisibleOrderCount, parsedCount)
     : DEFAULT_ORDER_FEED_CONFIG.maxVisibleOrderCount;
@@ -699,25 +701,29 @@ export function generateLiveOrder(
   const sideRoll = (seq * 7 + Math.floor(seedFloat * 100)) % 20;
   const side: LiveOrderSide = sideRoll < 11 ? 'BUY' : sideRoll < 16 ? 'SELL' : 'SIP';
 
-  // Random integer offset (not forced to multiples of 10) so amounts look natural (e.g. 795, 1243, 2867)
-  const fineJitter = ((Math.floor(seedFloat * 997) + seq * 37) % 489) + 1;
   const span = Math.max(0, cfg.maxOrderAmountInr - cfg.minOrderAmountInr);
-  const hasCustomBounds =
-    cfg.minOrderAmountInr !== DEFAULT_ORDER_FEED_CONFIG.minOrderAmountInr ||
-    cfg.maxOrderAmountInr !== DEFAULT_ORDER_FEED_CONFIG.maxOrderAmountInr;
-
   let rawAmount: number;
   if (span === 0) {
     rawAmount = cfg.minOrderAmountInr;
-  } else if (!hasCustomBounds) {
-    const baseTier =
-      AMOUNT_TIERS[(seq * 5 + Math.floor(seedFloat * 31)) % AMOUNT_TIERS.length];
-    rawAmount = Math.max(plan.minAmount ?? 500, baseTier + fineJitter);
   } else {
-    // Spread natural integer amounts uniformly across the entire admin-configured [min, max] range
-    const hash = Math.imul(((seq + 1) * 2654435761) ^ Math.round(seedFloat * 1000003), 1597334677) >>> 0;
-    const mix = hash / 4294967296;
-    rawAmount = cfg.minOrderAmountInr + Math.round(mix * span);
+    // High-entropy mix so both live Math.random() seeds and test seeds spread uniformly across the full range
+    const hashA =
+      Math.imul(((seq + 1) * 2654435761) ^ Math.round(seedFloat * 1000003), 1597334677) >>> 0;
+    const hashB =
+      Math.imul(((seq + 17) * 2246822519) ^ Math.round(seedFloat * 999983), 3266489917) >>> 0;
+    const u = hashA / 4294967296;
+    const modeRoll = hashB / 4294967296;
+    const ratio = cfg.maxOrderAmountInr / Math.max(1, cfg.minOrderAmountInr);
+
+    if (ratio >= 4 && span >= 1000 && modeRoll < 0.8) {
+      // Log-uniform sampling ensures small, medium, AND large orders ALL appear naturally inside wide ranges
+      const minLog = Math.log(Math.max(1, cfg.minOrderAmountInr));
+      const maxLog = Math.log(Math.max(2, cfg.maxOrderAmountInr));
+      rawAmount = Math.round(Math.exp(minLog + u * (maxLog - minLog)));
+    } else {
+      // Uniform sampling across the full [min, max] range for tight/custom ranges
+      rawAmount = cfg.minOrderAmountInr + Math.round(u * span);
+    }
   }
 
   const amount = Math.round(
@@ -760,8 +766,7 @@ export function createInitialLiveOrders(
   }
   const list: LiveOrder[] = [];
   for (let i = 0; i < cfg.visibleOrderCount; i++) {
-    const seed = ((i * 37 + 13) % 97) / 97;
-    const order = generateLiveOrder(i + 1, plans, seed, cfg, forceOrderType);
+    const order = generateLiveOrder(i + 1, plans, Math.random(), cfg, forceOrderType);
     list.push({ ...order, ageSeconds: i });
   }
   return list;
@@ -803,7 +808,7 @@ export function tickLiveOrderFeed(params: {
       : 0;
   const targetCount =
     params.targetCount !== undefined
-      ? Math.max(1, Math.min(30, Math.round(params.targetCount)))
+      ? Math.max(1, Math.min(MAX_VISIBLE_ORDER_COUNT, Math.round(params.targetCount)))
       : cfg.minVisibleOrderCount + dynamicOffset;
   const inBoundsExisting = params.currentOrders
     .filter((o) => {
@@ -830,15 +835,19 @@ export function tickLiveOrderFeed(params: {
       ageSeconds: o.ageSeconds + 1,
     }));
 
-  // Each second: vanish 1-3 existing orders depending on window size
+  // Each second: rotate orders proportionally so both small and large feeds feel alive
   const maxVanish =
     inBoundsExisting.length <= 1
       ? inBoundsExisting.length
       : inBoundsExisting.length <= 3
       ? 1
-      : seed > 0.45
-      ? 3
-      : 2;
+      : Math.min(
+          10,
+          Math.max(
+            seed > 0.45 ? 3 : 2,
+            Math.round(inBoundsExisting.length * 0.08)
+          )
+        );
   const vanishIndices = new Set<number>();
 
   if (inBoundsExisting.length > 0 && maxVanish > 0) {
@@ -875,7 +884,11 @@ export function tickLiveOrderFeed(params: {
   let seqCursor = params.nextSeq;
 
   for (let i = 0; i < needed; i++) {
-    const itemSeed = ((seed * 1000 + i * 29 + seqCursor * 13) % 991) / 991;
+    const itemSeed =
+      params.seedFloat === undefined
+        ? Math.random()
+        : ((Math.imul((i + 1) * 2654435761 ^ (seqCursor * 2246822519) ^ Math.round(seed * 1000003), 1597334677) >>> 0) /
+            4294967296);
     addedOrders.push(
       generateLiveOrder(seqCursor, params.plans, itemSeed, cfg, params.forceOrderType)
     );

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { INVESTMENT_PLANS } from '../data/catalog';
 import {
+  MAX_VISIBLE_ORDER_COUNT,
   ORDER_COMMISSION_PCT,
   ORDER_QR_VALIDITY_SECONDS,
   ORDER_WINDOW_SIZE,
@@ -566,3 +567,83 @@ test('INR live orders stay strictly within custom admin min/max ranges and sprea
     );
   }
 });
+
+test('admin order feed allows >30 visible orders up to MAX_VISIBLE_ORDER_COUNT', () => {
+  assert.ok(MAX_VISIBLE_ORDER_COUNT >= 1000);
+
+  const cfg100 = sanitizeOrderFeedConfig({
+    minVisibleOrderCount: 80,
+    maxVisibleOrderCount: 100,
+    visibleOrderCount: 100,
+    minOrderAmountInr: 500,
+    maxOrderAmountInr: 125000,
+  });
+  assert.equal(cfg100.minVisibleOrderCount, 80);
+  assert.equal(cfg100.maxVisibleOrderCount, 100);
+  assert.equal(cfg100.visibleOrderCount, 100);
+
+  const initial100 = createInitialLiveOrders(INVESTMENT_PLANS, 100, cfg100, 'INR');
+  assert.equal(initial100.length, 100);
+
+  const ticked100 = tickLiveOrderFeed({
+    currentOrders: initial100,
+    plans: INVESTMENT_PLANS,
+    nextSeq: 200,
+    targetCount: 100,
+    config: cfg100,
+    forceOrderType: 'INR',
+  });
+  assert.equal(ticked100.orders.length, 100);
+  assert.ok(ticked100.vanishedIds.length >= 3, 'Expected larger feeds to rotate more than 2-3 orders per tick');
+
+  const cfg250 = sanitizeOrderFeedConfig({
+    minVisibleOrderCount: 250,
+    maxVisibleOrderCount: 250,
+    visibleOrderCount: 250,
+    minOrderAmountInr: 500,
+    maxOrderAmountInr: 125000,
+  });
+  assert.equal(cfg250.minVisibleOrderCount, 250);
+  assert.equal(cfg250.maxVisibleOrderCount, 250);
+  const initial250 = createInitialLiveOrders(INVESTMENT_PLANS, 250, cfg250, 'INR');
+  assert.equal(initial250.length, 250);
+
+  const overCap = sanitizeOrderFeedConfig({
+    minVisibleOrderCount: 5000,
+    maxVisibleOrderCount: 5000,
+    visibleOrderCount: 5000,
+  });
+  assert.equal(overCap.maxVisibleOrderCount, MAX_VISIBLE_ORDER_COUNT);
+});
+
+test('wide-range INR order feed generates natural random amounts across small, medium, and large buckets', () => {
+  const cfg = sanitizeOrderFeedConfig({
+    minVisibleOrderCount: 120,
+    maxVisibleOrderCount: 120,
+    visibleOrderCount: 120,
+    minOrderAmountInr: 500,
+    maxOrderAmountInr: 125000,
+  });
+  const orders = createInitialLiveOrders(INVESTMENT_PLANS, 120, cfg, 'INR');
+  assert.equal(orders.length, 120);
+
+  let smallCount = 0;
+  let mediumCount = 0;
+  let largeCount = 0;
+  const uniqueAmounts = new Set<number>();
+
+  for (const o of orders) {
+    assert.ok(Number.isInteger(o.amount), `Expected integer INR amount, got ${o.amount}`);
+    assert.ok(o.amount >= 500 && o.amount <= 125000, `Amount ${o.amount} out of [500, 125000]`);
+    uniqueAmounts.add(o.amount);
+    if (o.amount <= 2500) smallCount += 1;
+    else if (o.amount <= 15000) mediumCount += 1;
+    else largeCount += 1;
+  }
+
+  assert.ok(smallCount >= 10, `Expected small orders (<=2500), got ${smallCount}`);
+  assert.ok(mediumCount >= 10, `Expected medium orders (2501..15000), got ${mediumCount}`);
+  assert.ok(largeCount >= 15, `Expected large orders (>15000), got ${largeCount}`);
+  assert.ok(uniqueAmounts.size >= 100, `Expected high amount diversity, got ${uniqueAmounts.size}/120 unique`);
+});
+
