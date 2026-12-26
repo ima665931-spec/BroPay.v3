@@ -503,3 +503,66 @@ test('USDT live orders generate arbitrary random integers within admin min/max r
   assert.ok(new Set(qtys).size >= 6, 'Expected varied random USDT quantities across range');
 });
 
+test('INR live orders stay strictly within custom admin min/max ranges and spread evenly', () => {
+  const ranges: Array<[number, number]> = [
+    [200, 450],
+    [1000, 5000],
+    [10000, 50000],
+    [2500, 2500],
+  ];
+
+  for (const [minAmt, maxAmt] of ranges) {
+    const cfg = sanitizeOrderFeedConfig({
+      minVisibleOrderCount: 12,
+      maxVisibleOrderCount: 12,
+      visibleOrderCount: 12,
+      minOrderAmountInr: minAmt,
+      maxOrderAmountInr: maxAmt,
+    });
+    const orders = createInitialLiveOrders(INVESTMENT_PLANS, 12, cfg, 'INR');
+    assert.equal(orders.length, 12);
+    for (const o of orders) {
+      assert.ok(
+        o.amount >= minAmt && o.amount <= maxAmt,
+        `Expected ${o.amount} inside [${minAmt}, ${maxAmt}]`
+      );
+    }
+    if (maxAmt - minAmt >= 500) {
+      const amounts = orders.map((o) => o.amount);
+      const spread = Math.max(...amounts) - Math.min(...amounts);
+      assert.ok(
+        spread >= (maxAmt - minAmt) * 0.45,
+        `Expected orders in [${minAmt}, ${maxAmt}] to spread across range, got spread ${spread} (${amounts.join(', ')})`
+      );
+    }
+  }
+
+  // Verify tickLiveOrderFeed drops out-of-range orders immediately
+  const wide = createInitialLiveOrders(
+    INVESTMENT_PLANS,
+    12,
+    { minOrderAmountInr: 500, maxOrderAmountInr: 125000 },
+    'INR'
+  );
+  const tightCfg = sanitizeOrderFeedConfig({
+    minVisibleOrderCount: 6,
+    maxVisibleOrderCount: 8,
+    visibleOrderCount: 7,
+    minOrderAmountInr: 1200,
+    maxOrderAmountInr: 2200,
+  });
+  const ticked = tickLiveOrderFeed({
+    currentOrders: wide,
+    plans: INVESTMENT_PLANS,
+    nextSeq: 50,
+    config: tightCfg,
+    forceOrderType: 'INR',
+  });
+  assert.ok(ticked.orders.length >= 6 && ticked.orders.length <= 8);
+  for (const o of ticked.orders) {
+    assert.ok(
+      o.amount >= 1200 && o.amount <= 2200,
+      `Expected ticked order ${o.amount} inside [1200, 2200]`
+    );
+  }
+});

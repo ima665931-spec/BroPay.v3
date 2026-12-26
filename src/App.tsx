@@ -508,9 +508,17 @@ export default function App() {
   const [withdrawalViewOpen, setWithdrawalViewOpen] = useState<boolean>(false);
   const [historyViewOpen, setHistoryViewOpen] = useState<boolean>(false);
   const [rewardsViewOpen, setRewardsViewOpen] = useState<boolean>(false);
-  const [orderFeedConfig, setOrderFeedConfig] = useState<OrderFeedConfig>(
-    DEFAULT_ORDER_FEED_CONFIG
-  );
+  const [orderFeedConfig, setOrderFeedConfig] = useState<OrderFeedConfig>(() => {
+    try {
+      const cached = localStorage.getItem('bropay_order_feed_config_v1');
+      if (cached) {
+        return sanitizeOrderFeedConfig(JSON.parse(cached));
+      }
+    } catch {
+      // ignore storage/parse errors
+    }
+    return DEFAULT_ORDER_FEED_CONFIG;
+  });
   const [bannedAuthNotice, setBannedAuthNotice] = useState<string | null>(null);
   const [networkDecision, setNetworkDecision] = useState<NetworkAccessDecision | null>(null);
   const [checkingNetwork, setCheckingNetwork] = useState<boolean>(true);
@@ -2781,7 +2789,6 @@ export default function App() {
         doc(db, 'platformConfig', 'orderFeed'),
         (snap) => {
           if (!snap.exists()) {
-            setOrderFeedConfig(DEFAULT_ORDER_FEED_CONFIG);
             return;
           }
           const d = snap.data();
@@ -2804,14 +2811,25 @@ export default function App() {
                 : localPointOverride,
           });
           setOrderFeedConfig(nextCfg);
-          fetch('/api/orders/config', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(nextCfg),
-          }).catch(() => {});
+          try {
+            localStorage.setItem('bropay_order_feed_config_v1', JSON.stringify(nextCfg));
+            localStorage.setItem(
+              'bropay_point_system_enabled',
+              nextCfg.pointDiscountEnabled ? 'true' : 'false'
+            );
+          } catch {
+            // ignore storage errors
+          }
+          if (isAdmin) {
+            fetch('/api/orders/config', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(nextCfg),
+            }).catch(() => {});
+          }
         },
-        () => {
-          setOrderFeedConfig(DEFAULT_ORDER_FEED_CONFIG);
+        (err) => {
+          console.warn('Order feed config listener warning (keeping last known config):', err);
         }
       )
     );
@@ -4393,17 +4411,21 @@ export default function App() {
   const appendAudit = async (action: string, target: string) => {
     if (!isAdmin) return;
     const logId = makeDocId('aud');
+    const cleanActor = (firebaseUser?.email || 'Super Admin').trim().slice(0, 120) || 'Super Admin';
+    const cleanAction = action.trim().slice(0, 300) || 'Admin action';
+    const cleanTarget = target.trim().slice(0, 160) || 'System';
     try {
       await setDoc(doc(db, 'auditLogs', logId), {
         id: logId,
-        actor: firebaseUser?.email || 'Super Admin',
-        action: action.slice(0, 300),
-        target: target.slice(0, 160),
+        actor: cleanActor,
+        action: cleanAction,
+        target: cleanTarget,
         timestamp: `${formatTodayDateLabel()} · ${formatTimeNowLabel()}`,
         createdAt: serverTimestamp(),
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `auditLogs/${logId}`);
+      // Never fail a completed admin action because the audit log entry couldn't be written
+      console.error('Audit log write failed:', err);
     }
   };
 
@@ -5033,12 +5055,24 @@ export default function App() {
     }
   };
 
+  const formatAdminErr = (err: unknown, fallback: string): string => {
+    if (isPermissionDeniedError(err)) {
+      return `${fallback} (Permission denied by Firestore rules — verify admin account & deployed rules.)`;
+    }
+    if (err instanceof Error && err.message) {
+      return `${fallback} (${err.message.slice(0, 140)})`;
+    }
+    return fallback;
+  };
+
   const handleAdminUpdateUser = async (
     userId: string,
     updates: Partial<AdminUserRecord>,
     auditAction: string
-  ) => {
-    if (!isAdmin) return;
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isAdmin) {
+      return { ok: false, error: 'Admin access required.' };
+    }
     const targetUser = adminUsers.find((u) => u.id === userId);
     const isProtectedTarget =
       userId === firebaseUser?.uid ||
@@ -5050,11 +5084,9 @@ export default function App() {
       ((updates.accountStatus !== undefined && updates.accountStatus !== 'active') ||
         updates.walletFrozen === true)
     ) {
-      showSaveConfirmation(
-        'Action Blocked',
-        'Primary admin account cannot be blocked, banned, or frozen.'
-      );
-      return;
+      const msg = 'Primary admin account cannot be blocked, banned, or frozen.';
+      showSaveConfirmation('Action Blocked', msg);
+      return { ok: false, error: msg };
     }
 
     const firestoreUpdates: Record<string, unknown> = {
@@ -5067,10 +5099,41 @@ export default function App() {
           key === 'statusReason' ||
           key === 'dailyWithdrawalCountLimit' ||
           key === 'dailyWithdrawalAmountLimit' ||
-          key === 'withdrawalRuleNote'
+          key === 'withdrawalRuleNote' ||
+          key === 'registeredDeviceId'
         ) {
           firestoreUpdates[key] = deleteField();
         }
+        continue;
+      }
+      if (key === 'name' && typeof value === 'string') {
+        const clean = value.trim().slice(0, 120);
+        if (clean) firestoreUpdates[key] = clean;
+      } else if (key === 'email' && typeof value === 'string') {
+        const clean = value.trim().slice(0, 160);
+        if (clean) firestoreUpdates[key] = clean;
+      } else if (key === 'initials' && typeof value === 'string') {
+        const clean = value.trim().slice(0, 4).toUpperCase();
+        if (clean) firestoreUpdates[key] = clean;
+      } else if (key === 'phone' && typeof value === 'string') {
+        firestoreUpdates[key] = value.trim().slice(0, 32);
+      } else if (key === 'upiId' && typeof value === 'string') {
+        const clean = value.trim().slice(0, 120);
+        if (clean) firestoreUpdates[key] = clean;
+      } else if (key === 'statusReason' && typeof value === 'string') {
+        const clean = value.trim().slice(0, 300);
+        firestoreUpdates[key] = clean ? clean : deleteField();
+      } else if (key === 'withdrawalRuleNote' && typeof value === 'string') {
+        const clean = value.trim().slice(0, 300);
+        firestoreUpdates[key] = clean ? clean : deleteField();
+      } else if (key === 'dailyWithdrawalCountLimit') {
+        const num = Math.round(Number(value));
+        firestoreUpdates[key] =
+          Number.isFinite(num) && num >= 1 ? Math.min(500, num) : deleteField();
+      } else if (key === 'dailyWithdrawalAmountLimit') {
+        const num = Math.round(Number(value));
+        firestoreUpdates[key] =
+          Number.isFinite(num) && num >= 1 ? Math.min(10000000, num) : deleteField();
       } else {
         firestoreUpdates[key] = value;
       }
@@ -5079,8 +5142,11 @@ export default function App() {
     try {
       await updateDoc(doc(db, 'users', userId), firestoreUpdates);
       await appendAudit(auditAction, updates.name ?? targetUser?.name ?? userId);
+      showSaveConfirmation('User Updated', `${updates.name ?? targetUser?.name ?? 'User'}: ${auditAction}`);
+      return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${userId}`);
+      console.error(`Admin update user failed (${userId}):`, err);
+      return { ok: false, error: formatAdminErr(err, 'Failed to update user.') };
     }
   };
 
@@ -5089,20 +5155,30 @@ export default function App() {
     mode: 'credit' | 'debit' | 'set',
     amountInr: number,
     note: string
-  ) => {
-    if (!isAdmin) return;
+  ): Promise<{ ok: boolean; error?: string; nextBalance?: number }> => {
+    if (!isAdmin) {
+      return { ok: false, error: 'Admin access required.' };
+    }
     const targetUser = adminUsers.find((u) => u.id === userId);
-    if (!targetUser) return;
+    if (!targetUser) {
+      return { ok: false, error: 'Selected user was not found.' };
+    }
     const result = applyWalletAdjustment({
       currentBalance: targetUser.walletBalanceInr,
       mode,
       amount: amountInr,
     });
-    if (!result.ok) return;
+    if (!result.ok) {
+      return { ok: false, error: result.error ?? 'Invalid wallet adjustment amount.' };
+    }
 
     const timestamp = formatTimeNowLabel();
     const notifId = makeDocId('notif');
     const logId = makeDocId('aud');
+    const cleanActor = (firebaseUser?.email || 'Super Admin').trim().slice(0, 120) || 'Super Admin';
+    const cleanTarget = (targetUser.name || userId).trim().slice(0, 160);
+    const cleanNote = note.trim().slice(0, 60);
+    const actionText = `Wallet ${mode} ₹${amountInr.toLocaleString('en-IN')} → ₹${result.nextBalance.toLocaleString('en-IN')}${cleanNote ? ` (${cleanNote})` : ''}`.slice(0, 300);
 
     try {
       const batch = writeBatch(db);
@@ -5115,7 +5191,7 @@ export default function App() {
         id: notifId,
         userId,
         title: 'Wallet Balance Updated',
-        message: `Balance adjusted to ₹${result.nextBalance.toLocaleString('en-IN')}.`,
+        message: `Balance adjusted to ₹${result.nextBalance.toLocaleString('en-IN')}.`.slice(0, 500),
         timeAgo: timestamp,
         category: 'wallet',
         read: false,
@@ -5124,26 +5200,48 @@ export default function App() {
       });
       batch.set(doc(db, 'auditLogs', logId), {
         id: logId,
-        actor: firebaseUser?.email || 'Super Admin',
-        action: `Wallet ${mode} ₹${amountInr.toLocaleString('en-IN')} → ₹${result.nextBalance.toLocaleString('en-IN')}${note ? ` (${note.slice(0, 60)})` : ''}`,
-        target: targetUser.name,
+        actor: cleanActor,
+        action: actionText,
+        target: cleanTarget,
         timestamp: `${formatTodayDateLabel()} · ${timestamp}`,
         createdAt: serverTimestamp(),
       });
       await batch.commit();
+      showSaveConfirmation(
+        'Wallet Balance Updated',
+        `${cleanTarget} now has ₹${result.nextBalance.toLocaleString('en-IN')}.`
+      );
+      return { ok: true, nextBalance: result.nextBalance };
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `users/${userId}`);
+      console.error(`Admin wallet adjust failed (${userId}):`, err);
+      return { ok: false, error: formatAdminErr(err, 'Failed to update wallet balance.') };
     }
   };
 
-  const handleAdminResetDeviceLock = async (deviceId: string, userName: string) => {
-    if (!isAdmin || !deviceId) return;
+  const handleAdminResetDeviceLock = async (
+    deviceId: string,
+    userId: string,
+    userName: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isAdmin) return { ok: false, error: 'Admin access required.' };
+    if (!deviceId && !userId) return { ok: false, error: 'Missing device lock identifier.' };
     try {
-      await deleteDoc(doc(db, 'deviceLocks', deviceId));
-      await appendAudit(`Unlocked device lock ${deviceId.slice(0, 14)}…`, userName);
-      showSaveConfirmation('Device Lock Cleared', `${userName} can re-register on a new account.`);
+      if (deviceId) {
+        await deleteDoc(doc(db, 'deviceLocks', deviceId));
+      }
+      if (userId) {
+        await updateDoc(doc(db, 'users', userId), {
+          registeredDeviceId: deleteField(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      const displayName = userName || userId || 'User';
+      await appendAudit(`Unlocked device lock ${deviceId ? `${deviceId.slice(0, 14)}…` : ''}`, displayName);
+      showSaveConfirmation('Device Lock Cleared', `${displayName} can re-register on a new device.`);
+      return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `deviceLocks/${deviceId}`);
+      console.error(`Reset device lock failed (${deviceId}):`, err);
+      return { ok: false, error: formatAdminErr(err, 'Failed to clear device lock.') };
     }
   };
 
@@ -5153,14 +5251,21 @@ export default function App() {
     category: 'wallet' | 'investment' | 'security' | 'promo';
     title: string;
     message: string;
-  }) => {
-    if (!isAdmin) return;
+  }): Promise<{ ok: boolean; error?: string; sentCount?: number }> => {
+    if (!isAdmin) return { ok: false, error: 'Admin access required.' };
+    const cleanTitle = input.title.trim().slice(0, 160);
+    const cleanMessage = input.message.trim().slice(0, 500);
+    if (!cleanTitle || !cleanMessage) {
+      return { ok: false, error: 'Title and message are required.' };
+    }
     const timestamp = formatTimeNowLabel();
     const recipients =
       input.targetMode === 'all'
         ? adminUsers
         : adminUsers.filter((u) => u.id === input.targetUserId);
-    if (recipients.length === 0) return;
+    if (recipients.length === 0) {
+      return { ok: false, error: 'No matching recipient user found.' };
+    }
 
     try {
       const chunkSize = 400;
@@ -5172,8 +5277,8 @@ export default function App() {
           batch.set(doc(db, 'users', recipient.id, 'notifications', notifId), {
             id: notifId,
             userId: recipient.id,
-            title: input.title.trim().slice(0, 160),
-            message: input.message.trim().slice(0, 500),
+            title: cleanTitle,
+            message: cleanMessage,
             timeAgo: timestamp,
             category: input.category,
             read: false,
@@ -5189,18 +5294,40 @@ export default function App() {
           ? `All Users (${recipients.length})`
           : recipients[0]?.name || input.targetUserId || 'User';
       await appendAudit(
-        `Sent ${input.category} notification: "${input.title.trim().slice(0, 100)}"`,
+        `Sent ${input.category} notification: "${cleanTitle.slice(0, 100)}"`,
         targetLabel
       );
+      showSaveConfirmation('Notification Sent', `Delivered to ${targetLabel}.`);
+      return { ok: true, sentCount: recipients.length };
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'notifications');
+      console.error('Admin send notification failed:', err);
+      return { ok: false, error: formatAdminErr(err, 'Failed to deliver notification.') };
     }
   };
 
-  const handleAdminSaveOrderFeedConfig = async (config: OrderFeedConfig) => {
-    if (!isAdmin) return;
+  const handleAdminSaveOrderFeedConfig = async (
+    config: OrderFeedConfig
+  ): Promise<{ ok: boolean; error?: string; config?: OrderFeedConfig }> => {
+    if (!isAdmin) return { ok: false, error: 'Admin access required.' };
     const clean = sanitizeOrderFeedConfig(config);
     try {
+      await setDoc(doc(db, 'platformConfig', 'orderFeed'), {
+        id: 'orderFeed',
+        visibleOrderCount: clean.visibleOrderCount,
+        minVisibleOrderCount: clean.minVisibleOrderCount,
+        maxVisibleOrderCount: clean.maxVisibleOrderCount,
+        minOrderAmountInr: clean.minOrderAmountInr,
+        maxOrderAmountInr: clean.maxOrderAmountInr,
+        pointDiscountEnabled: clean.pointDiscountEnabled,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      console.error('Save order feed config failed:', err);
+      return { ok: false, error: formatAdminErr(err, 'Failed to save live order feed settings to Firestore.') };
+    }
+
+    try {
+      localStorage.setItem('bropay_order_feed_config_v1', JSON.stringify(clean));
       localStorage.setItem(
         'bropay_point_system_enabled',
         clean.pointDiscountEnabled ? 'true' : 'false'
@@ -5208,41 +5335,21 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
-    try {
-      await setDoc(doc(db, 'platformConfig', 'orderFeed'), {
-        id: 'orderFeed',
-        visibleOrderCount: clean.visibleOrderCount,
-        minVisibleOrderCount: clean.minVisibleOrderCount ?? clean.visibleOrderCount,
-        maxVisibleOrderCount: clean.maxVisibleOrderCount ?? clean.visibleOrderCount,
-        minOrderAmountInr: clean.minOrderAmountInr,
-        maxOrderAmountInr: clean.maxOrderAmountInr,
-        pointDiscountEnabled: clean.pointDiscountEnabled,
-        updatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      if (isPermissionDeniedError(err)) {
-        await setDoc(doc(db, 'platformConfig', 'orderFeed'), {
-          id: 'orderFeed',
-          visibleOrderCount: clean.visibleOrderCount,
-          minOrderAmountInr: clean.minOrderAmountInr,
-          maxOrderAmountInr: clean.maxOrderAmountInr,
-          updatedAt: serverTimestamp(),
-        }).catch(() => {});
-      } else {
-        handleFirestoreError(err, OperationType.WRITE, 'platformConfig/orderFeed');
-        return;
-      }
-    }
     setOrderFeedConfig(clean);
-    await fetch('/api/orders/config', {
+    fetch('/api/orders/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(clean),
     }).catch(() => {});
     await appendAudit(
-      `Updated order feed: ${clean.minVisibleOrderCount ?? clean.visibleOrderCount}–${clean.maxVisibleOrderCount ?? clean.visibleOrderCount} orders, ₹${clean.minOrderAmountInr.toLocaleString('en-IN')}–₹${clean.maxOrderAmountInr.toLocaleString('en-IN')}, Point System ${clean.pointDiscountEnabled ? 'ON' : 'OFF'}`,
+      `Updated order feed: ${clean.minVisibleOrderCount}–${clean.maxVisibleOrderCount} orders, ₹${clean.minOrderAmountInr.toLocaleString('en-IN')}–₹${clean.maxOrderAmountInr.toLocaleString('en-IN')}, Point System ${clean.pointDiscountEnabled ? 'ON' : 'OFF'}`,
       'Order Feed Config'
     );
+    showSaveConfirmation(
+      'Order Feed Saved',
+      `${clean.minVisibleOrderCount}–${clean.maxVisibleOrderCount} orders · ₹${clean.minOrderAmountInr.toLocaleString('en-IN')}–₹${clean.maxOrderAmountInr.toLocaleString('en-IN')}`
+    );
+    return { ok: true, config: clean };
   };
 
   const handleAddPoolUpi = async (input: {
@@ -5250,17 +5357,24 @@ export default function App() {
     payeeName: string;
     bankName: string;
     dailyLimitInr: number;
-  }) => {
-    if (!isAdmin) return;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    if (!isAdmin) return { ok: false, error: 'Admin access required.' };
+    const cleanVpa = input.vpa.trim().toLowerCase().slice(0, 120);
+    const cleanPayee = input.payeeName.trim().slice(0, 120);
+    const cleanBank = input.bankName.trim().slice(0, 120);
+    const safeLimit = Math.min(100000000, Math.max(1000, Math.round(Number(input.dailyLimitInr) || 500000)));
+    if (!cleanVpa || !cleanPayee || !cleanBank) {
+      return { ok: false, error: 'VPA, Payee name, and Bank name are required.' };
+    }
     const poolId = makeDocId('pool');
     const nextItem: PoolUpiAccount = {
       id: poolId,
-      vpa: input.vpa,
-      payeeName: input.payeeName,
-      bankName: input.bankName,
+      vpa: cleanVpa,
+      payeeName: cleanPayee,
+      bankName: cleanBank,
       poolCode: `POOL-${String(upiPool.length + 1).padStart(2, '0')}`,
       active: true,
-      dailyLimitInr: Math.max(1000, input.dailyLimitInr),
+      dailyLimitInr: safeLimit,
       collectedInr: 0,
       txnCount: 0,
     };
@@ -5270,19 +5384,19 @@ export default function App() {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      await appendAudit(
-        `Added pool UPI ${input.vpa} (${input.bankName})`,
-        'UPI Treasury Pool'
-      );
+      await appendAudit(`Added pool UPI ${cleanVpa} (${cleanBank})`, 'UPI Treasury Pool');
+      showSaveConfirmation('Pool UPI Added', `${cleanVpa} is now active for order rotation.`);
+      return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `upiPool/${poolId}`);
+      console.error(`Add pool UPI failed (${poolId}):`, err);
+      return { ok: false, error: formatAdminErr(err, 'Failed to add pool UPI.') };
     }
   };
 
-  const handleTogglePoolUpi = async (poolId: string) => {
-    if (!isAdmin) return;
+  const handleTogglePoolUpi = async (poolId: string): Promise<{ ok: boolean; error?: string }> => {
+    if (!isAdmin) return { ok: false, error: 'Admin access required.' };
     const found = upiPool.find((p) => p.id === poolId);
-    if (!found) return;
+    if (!found) return { ok: false, error: 'Pool UPI entry not found.' };
     try {
       await updateDoc(doc(db, 'upiPool', poolId), {
         active: !found.active,
@@ -5292,21 +5406,33 @@ export default function App() {
         `${found.active ? 'Paused' : 'Enabled'} pool UPI ${found.vpa}`,
         'UPI Treasury Pool'
       );
+      showSaveConfirmation(
+        found.active ? 'Pool UPI Paused' : 'Pool UPI Enabled',
+        found.vpa
+      );
+      return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `upiPool/${poolId}`);
+      console.error(`Toggle pool UPI failed (${poolId}):`, err);
+      return { ok: false, error: formatAdminErr(err, 'Failed to update pool UPI status.') };
     }
   };
 
-  const handleDeletePoolUpi = async (poolId: string) => {
-    if (!isAdmin || upiPool.length <= 1) return;
+  const handleDeletePoolUpi = async (poolId: string): Promise<{ ok: boolean; error?: string }> => {
+    if (!isAdmin) return { ok: false, error: 'Admin access required.' };
+    if (upiPool.length <= 1) {
+      return { ok: false, error: 'At least one UPI ID must remain in the pool.' };
+    }
     const found = upiPool.find((p) => p.id === poolId);
     try {
       await deleteDoc(doc(db, 'upiPool', poolId));
       if (found) {
         await appendAudit(`Removed pool UPI ${found.vpa}`, 'UPI Treasury Pool');
+        showSaveConfirmation('Pool UPI Deleted', found.vpa);
       }
+      return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `upiPool/${poolId}`);
+      console.error(`Delete pool UPI failed (${poolId}):`, err);
+      return { ok: false, error: formatAdminErr(err, 'Failed to delete pool UPI.') };
     }
   };
 

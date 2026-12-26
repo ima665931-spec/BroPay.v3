@@ -551,6 +551,10 @@ async function startServer() {
   });
 
   app.post('/api/orders/config', (req, res) => {
+    if (!req.body || typeof req.body !== 'object') {
+      res.status(400).json({ error: 'Invalid order feed config payload.' });
+      return;
+    }
     orderFeedConfig = sanitizeOrderFeedConfig(req.body);
     liveOrders = createInitialLiveOrders(
       INVESTMENT_PLANS,

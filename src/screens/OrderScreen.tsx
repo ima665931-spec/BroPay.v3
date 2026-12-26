@@ -264,6 +264,25 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({
     safeFeedConfig.pointDiscountEnabled,
   ]);
 
+  const isBatchMatchingConfig = (orders: LiveOrder[], cfg: OrderFeedConfig): boolean => {
+    const safeCfg = sanitizeOrderFeedConfig(cfg);
+    if (!Array.isArray(orders) || orders.length === 0) return false;
+    if (
+      orders.length < safeCfg.minVisibleOrderCount ||
+      orders.length > safeCfg.maxVisibleOrderCount
+    ) {
+      return false;
+    }
+    return orders.every(
+      (o) =>
+        o &&
+        o.orderType === 'INR' &&
+        Number.isFinite(o.amount) &&
+        o.amount >= safeCfg.minOrderAmountInr &&
+        o.amount <= safeCfg.maxOrderAmountInr
+    );
+  };
+
   // Probe backend JSON SSE availability once; static builds (Vercel / Android APK) immediately use local 1s tick engine
   useEffect(() => {
     let active = true;
@@ -274,8 +293,13 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({
         if (!active) return;
         if (res.ok && contentType.includes('application/json')) {
           const data = await res.json();
-          if (active && Array.isArray(data?.orders)) {
-            setLiveOrders(data.orders);
+          const cfg = feedConfigRef.current;
+          if (active && Array.isArray(data?.orders) && isBatchMatchingConfig(data.orders, cfg)) {
+            setLiveOrders(
+              data.orders.map((o: LiveOrder) =>
+                applyPointSystemToOrder(o, cfg.pointDiscountEnabled)
+              )
+            );
           }
           setStreamMode('sse');
           return;
@@ -293,7 +317,7 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({
     };
   }, []);
 
-  // Dual-mode 1-second live order engine: SSE with watchdog fallback when backend exists, or pure client 1s tick on Vercel/APK
+  // Dual-mode 1-second live order engine: strictly enforces admin feedConfigRef bounds even if backend SSE is stale
   useEffect(() => {
     if (streamMode === 'probing') return;
 
@@ -303,7 +327,12 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({
 
       const sourceList = pendingOrdersRef.current ?? null;
       const applyTick = (baseList: LiveOrder[]) => {
-        const currentInr = baseList.filter((o) => o.orderType === 'INR');
+        const currentInr = baseList.filter(
+          (o) =>
+            o.orderType === 'INR' &&
+            o.amount >= cfg.minOrderAmountInr &&
+            o.amount <= cfg.maxOrderAmountInr
+        );
         const inrTick = tickLiveOrderFeed({
           currentOrders: currentInr,
           plans: activePlans,
@@ -332,20 +361,29 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({
     }
 
     let active = true;
-    let lastSseMessageAt = Date.now();
+    let lastValidFrameAt = Date.now();
+    let lastSseOutOfSync = false;
     const source = new window.EventSource('/api/orders/stream');
 
     source.onmessage = (event) => {
       if (!active) return;
-      lastSseMessageAt = Date.now();
       try {
         const parsed = JSON.parse(event.data);
-        if (Array.isArray(parsed?.orders)) {
+        const cfg = feedConfigRef.current;
+        if (Array.isArray(parsed?.orders) && isBatchMatchingConfig(parsed.orders, cfg)) {
+          lastValidFrameAt = Date.now();
+          lastSseOutOfSync = false;
+          const normalized = parsed.orders.map((o: LiveOrder) =>
+            applyPointSystemToOrder(o, cfg.pointDiscountEnabled)
+          );
           if (freezeRef.current) {
-            pendingOrdersRef.current = parsed.orders;
+            pendingOrdersRef.current = normalized;
           } else {
-            setLiveOrders(parsed.orders);
+            setLiveOrders(normalized);
           }
+        } else {
+          // Server stream is using stale/default bounds; ignore it and drive feed locally with admin limits
+          lastSseOutOfSync = true;
         }
       } catch {
         // Ignore malformed frame
@@ -358,10 +396,10 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({
       setStreamMode('local');
     };
 
-    // Watchdog: if SSE pauses or drops for > 2.2s, seamlessly fall back to local 1s tick
+    // Watchdog: if SSE is out of sync with admin limits or pauses > 1.5s, seamlessly drive feed locally
     const watchdog = window.setInterval(() => {
       if (!active) return;
-      if (Date.now() - lastSseMessageAt > 2200) {
+      if (lastSseOutOfSync || Date.now() - lastValidFrameAt > 1500) {
         runLocalTick();
       }
     }, 1000);
@@ -381,18 +419,10 @@ export const OrderScreen: React.FC<OrderScreenProps> = ({
           o.amount >= safeFeedConfig.minOrderAmountInr &&
           o.amount <= safeFeedConfig.maxOrderAmountInr
       )
-      .map((o) => applyPointSystemToOrder(o, safeFeedConfig.pointDiscountEnabled));
-    const bounded =
-      onlyInr.length > 0
-        ? onlyInr.slice(0, safeFeedConfig.maxVisibleOrderCount)
-        : createInitialLiveOrders(
-            plans,
-            safeFeedConfig.visibleOrderCount,
-            safeFeedConfig,
-            'INR'
-          );
-    return filterAndSortInrOrders(bounded, sortDirection, sizeTier);
-  }, [liveOrders, sortDirection, sizeTier, safeFeedConfig, plans]);
+      .map((o) => applyPointSystemToOrder(o, safeFeedConfig.pointDiscountEnabled))
+      .slice(0, safeFeedConfig.maxVisibleOrderCount);
+    return filterAndSortInrOrders(onlyInr, sortDirection, sizeTier);
+  }, [liveOrders, sortDirection, sizeTier, safeFeedConfig]);
 
   const filteredPlans = useMemo(() => {
     if (selectedCategory === 'All') return plans;

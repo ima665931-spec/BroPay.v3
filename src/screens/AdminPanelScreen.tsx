@@ -104,30 +104,36 @@ interface AdminPanelScreenProps {
     userId: string,
     updates: Partial<AdminUserRecord>,
     auditAction: string
-  ) => void;
+  ) => Promise<{ ok: boolean; error?: string } | void> | void;
   onAdjustUserWallet: (
     userId: string,
     mode: 'credit' | 'debit' | 'set',
     amountInr: number,
     note: string
-  ) => void;
-  onResetDeviceLock?: (deviceId: string, userId: string) => Promise<void> | void;
+  ) => Promise<{ ok: boolean; error?: string; nextBalance?: number } | void> | void;
+  onResetDeviceLock?: (
+    deviceId: string,
+    userId: string,
+    userName: string
+  ) => Promise<{ ok: boolean; error?: string } | void> | void;
   onAddPoolUpi: (input: {
     vpa: string;
     payeeName: string;
     bankName: string;
     dailyLimitInr: number;
-  }) => void;
-  onTogglePoolUpi: (poolId: string) => void;
-  onDeletePoolUpi: (poolId: string) => void;
+  }) => Promise<{ ok: boolean; error?: string } | void> | void;
+  onTogglePoolUpi: (poolId: string) => Promise<{ ok: boolean; error?: string } | void> | void;
+  onDeletePoolUpi: (poolId: string) => Promise<{ ok: boolean; error?: string } | void> | void;
   onSendNotification?: (input: {
     targetMode: 'all' | 'user';
     targetUserId?: string;
     category: 'wallet' | 'investment' | 'security' | 'promo';
     title: string;
     message: string;
-  }) => Promise<void> | void;
-  onSaveOrderFeedConfig?: (config: OrderFeedConfig) => Promise<void> | void;
+  }) => Promise<{ ok: boolean; error?: string; sentCount?: number } | void> | void;
+  onSaveOrderFeedConfig?: (
+    config: OrderFeedConfig
+  ) => Promise<{ ok: boolean; error?: string; config?: OrderFeedConfig } | void> | void;
   appUpdateInfo?: AppUpdateCheckResult | null;
   checkingAppUpdate?: boolean;
   onRefreshAppUpdate?: () => Promise<void> | void;
@@ -293,6 +299,10 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
   const [editDailyAmountLimit, setEditDailyAmountLimit] = useState('');
   const [editWithdrawalRuleNote, setEditWithdrawalRuleNote] = useState('');
   const [moderationReason, setModerationReason] = useState('');
+  const [userActionBusyId, setUserActionBusyId] = useState<string | null>(null);
+  const [userListFeedback, setUserListFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [modalActionBusy, setModalActionBusy] = useState(false);
+  const [modalActionFeedback, setModalActionFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   // Wallet adjustment form state
   const [walletMode, setWalletMode] = useState<'credit' | 'debit' | 'set'>('credit');
@@ -306,6 +316,9 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
   const [newBankName, setNewBankName] = useState('');
   const [newDailyLimit, setNewDailyLimit] = useState('500000');
   const [poolFormError, setPoolFormError] = useState('');
+  const [poolActionBusyId, setPoolActionBusyId] = useState<string | null>(null);
+  const [poolAdding, setPoolAdding] = useState(false);
+  const [poolFeedback, setPoolFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   // Notifications composer state
   const [notifTargetMode, setNotifTargetMode] = useState<'all' | 'user'>('all');
@@ -316,7 +329,7 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
   const [notifTitle, setNotifTitle] = useState('');
   const [notifMessage, setNotifMessage] = useState('');
   const [notifSending, setNotifSending] = useState(false);
-  const [notifFeedback, setNotifFeedback] = useState('');
+  const [notifFeedback, setNotifFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   // Order Feed settings state
   const effectiveFeedConfig = useMemo(
@@ -339,7 +352,7 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
     Boolean(effectiveFeedConfig.pointDiscountEnabled)
   );
   const [feedSaving, setFeedSaving] = useState(false);
-  const [feedFeedback, setFeedFeedback] = useState('');
+  const [feedFeedback, setFeedFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
     setFeedMinCountStr(String(effectiveFeedConfig.minVisibleOrderCount));
@@ -378,9 +391,36 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
     [users, userSearch, userStatusFilter]
   );
 
+  const runUserListUpdate = async (
+    u: AdminUserRecord,
+    updates: Partial<AdminUserRecord>,
+    auditAction: string,
+    successText: string
+  ) => {
+    setUserActionBusyId(u.id);
+    setUserListFeedback(null);
+    try {
+      const res = await onUpdateUser(u.id, updates, auditAction);
+      if (res && res.ok === false) {
+        setUserListFeedback({ kind: 'error', text: res.error ?? 'Failed to update user.' });
+      } else {
+        setUserListFeedback({ kind: 'ok', text: successText });
+      }
+    } catch {
+      setUserListFeedback({ kind: 'error', text: 'Failed to update user. Please retry.' });
+    } finally {
+      setUserActionBusyId(null);
+    }
+  };
+
   const handleToggleBlockUser = (u: AdminUserRecord) => {
     const { updates, auditAction } = buildBlockToggleUpdate(u);
-    onUpdateUser(u.id, updates, auditAction);
+    void runUserListUpdate(
+      u,
+      updates,
+      auditAction,
+      u.accountStatus === 'blocked' ? `${u.name} unblocked.` : `${u.name} blocked.`
+    );
   };
 
   const openManageUser = (u: AdminUserRecord) => {
@@ -404,13 +444,39 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
     setModerationReason(u.statusReason ?? '');
     setWalletAmountStr('5000');
     setWalletAdjustError('');
+    setModalActionFeedback(null);
+  };
+
+  const runModalUserUpdate = async (
+    updates: Partial<AdminUserRecord>,
+    auditAction: string,
+    successText: string
+  ) => {
+    if (!managedUser) return;
+    setModalActionBusy(true);
+    setModalActionFeedback(null);
+    try {
+      const res = await onUpdateUser(managedUser.id, updates, auditAction);
+      if (res && res.ok === false) {
+        setModalActionFeedback({ kind: 'error', text: res.error ?? 'Failed to update user.' });
+      } else {
+        setModalActionFeedback({ kind: 'ok', text: successText });
+      }
+    } catch {
+      setModalActionFeedback({ kind: 'error', text: 'Failed to update user. Please retry.' });
+    } finally {
+      setModalActionBusy(false);
+    }
   };
 
   const handleSaveUserProfile = (e: React.FormEvent) => {
     e.preventDefault();
     if (!managedUser) return;
-    const initials = editName
-      .trim()
+    const cleanName = editName.trim() || managedUser.name;
+    const cleanEmail = editEmail.trim() || managedUser.email;
+    const cleanPhone = editPhone.trim() || managedUser.phone;
+    const cleanUpi = editUpiId.trim() || managedUser.upiId;
+    const initials = cleanName
       .split(/\s+/)
       .slice(0, 2)
       .map((p) => p[0]?.toUpperCase() ?? '')
@@ -418,7 +484,7 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
     const rawCount = Number(editDailyCountLimit);
     const parsedCount =
       editDailyCountLimit.trim() && Number.isFinite(rawCount) && rawCount > 0
-        ? Math.min(100, Math.max(1, Math.round(rawCount)))
+        ? Math.min(500, Math.max(1, Math.round(rawCount)))
         : undefined;
     const rawAmt = Number(editDailyAmountLimit);
     const parsedAmt =
@@ -426,14 +492,13 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
         ? Math.min(10000000, Math.max(100, Math.round(rawAmt)))
         : undefined;
     const cleanRuleNote = editWithdrawalRuleNote.trim() || undefined;
-    onUpdateUser(
-      managedUser.id,
+    void runModalUserUpdate(
       {
-        name: editName.trim() || managedUser.name,
-        email: editEmail.trim() || managedUser.email,
+        name: cleanName,
+        email: cleanEmail,
         initials: initials || managedUser.initials,
-        phone: editPhone.trim() || managedUser.phone,
-        upiId: editUpiId.trim() || managedUser.upiId,
+        phone: cleanPhone,
+        upiId: cleanUpi,
         riskTier: editRisk,
         dailyWithdrawalCountLimit: parsedCount,
         dailyWithdrawalAmountLimit: parsedAmt,
@@ -441,11 +506,12 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
       },
       parsedCount || parsedAmt || cleanRuleNote
         ? `Updated profile & withdrawal constraints (${parsedCount ? `${parsedCount}/day` : 'Unlimited count'}, ${parsedAmt ? `₹${parsedAmt.toLocaleString('en-IN')}` : 'Unlimited volume'})`
-        : 'Updated profile (Unlimited withdrawals active)'
+        : 'Updated profile (Unlimited withdrawals active)',
+      'Profile and payout limits saved.'
     );
   };
 
-  const handleWalletSubmit = (e: React.FormEvent) => {
+  const handleWalletSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!managedUser) return;
     const amountNum = Number(walletAmountStr);
@@ -459,10 +525,35 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
       return;
     }
     setWalletAdjustError('');
-    onAdjustUserWallet(managedUser.id, walletMode, amountNum, walletNote.trim());
+    setModalActionBusy(true);
+    setModalActionFeedback(null);
+    try {
+      const res = await onAdjustUserWallet(
+        managedUser.id,
+        walletMode,
+        amountNum,
+        walletNote.trim()
+      );
+      if (res && res.ok === false) {
+        const msg = res.error ?? 'Failed to update wallet balance.';
+        setWalletAdjustError(msg);
+        setModalActionFeedback({ kind: 'error', text: msg });
+      } else {
+        setModalActionFeedback({
+          kind: 'ok',
+          text: `Wallet balance updated to ${formatCurrency(res?.nextBalance ?? check.nextBalance)}.`,
+        });
+      }
+    } catch {
+      const msg = 'Failed to update wallet balance. Please retry.';
+      setWalletAdjustError(msg);
+      setModalActionFeedback({ kind: 'error', text: msg });
+    } finally {
+      setModalActionBusy(false);
+    }
   };
 
-  const handleAddPoolSubmit = (e: React.FormEvent) => {
+  const handleAddPoolSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const validation = validateNewPoolUpi({
       vpa: newVpa,
@@ -474,18 +565,73 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
       setPoolFormError(validation.error ?? 'Invalid UPI details.');
       return;
     }
-    const limitNum = Math.max(50000, Number(newDailyLimit) || 500000);
+    const rawLimit = Number(newDailyLimit);
+    if (!Number.isFinite(rawLimit) || rawLimit < 1000 || rawLimit > 100000000) {
+      setPoolFormError('Daily collection limit must be between ₹1,000 and ₹10,00,00,000.');
+      return;
+    }
+    const limitNum = Math.round(rawLimit);
     setPoolFormError('');
-    onAddPoolUpi({
-      vpa: newVpa.trim().toLowerCase(),
-      payeeName: newPayeeName.trim(),
-      bankName: newBankName.trim(),
-      dailyLimitInr: limitNum,
-    });
-    setNewVpa('');
-    setNewPayeeName('');
-    setNewBankName('');
-    setNewDailyLimit('500000');
+    setPoolFeedback(null);
+    setPoolAdding(true);
+    try {
+      const res = await onAddPoolUpi({
+        vpa: newVpa.trim().toLowerCase(),
+        payeeName: newPayeeName.trim(),
+        bankName: newBankName.trim(),
+        dailyLimitInr: limitNum,
+      });
+      if (res && res.ok === false) {
+        setPoolFormError(res.error ?? 'Failed to add pool UPI.');
+        return;
+      }
+      setPoolFeedback({ kind: 'ok', text: `Added ${newVpa.trim().toLowerCase()} to the active pool.` });
+      setNewVpa('');
+      setNewPayeeName('');
+      setNewBankName('');
+      setNewDailyLimit('500000');
+    } catch {
+      setPoolFormError('Failed to add pool UPI. Please retry.');
+    } finally {
+      setPoolAdding(false);
+    }
+  };
+
+  const runTogglePoolUpi = async (poolItem: PoolUpiAccount) => {
+    setPoolActionBusyId(poolItem.id);
+    setPoolFeedback(null);
+    try {
+      const res = await onTogglePoolUpi(poolItem.id);
+      if (res && res.ok === false) {
+        setPoolFeedback({ kind: 'error', text: res.error ?? 'Failed to update pool UPI.' });
+      } else {
+        setPoolFeedback({
+          kind: 'ok',
+          text: `${poolItem.vpa} is now ${poolItem.active ? 'paused' : 'active'}.`,
+        });
+      }
+    } catch {
+      setPoolFeedback({ kind: 'error', text: 'Failed to update pool UPI. Please retry.' });
+    } finally {
+      setPoolActionBusyId(null);
+    }
+  };
+
+  const runDeletePoolUpi = async (poolItem: PoolUpiAccount) => {
+    setPoolActionBusyId(poolItem.id);
+    setPoolFeedback(null);
+    try {
+      const res = await onDeletePoolUpi(poolItem.id);
+      if (res && res.ok === false) {
+        setPoolFeedback({ kind: 'error', text: res.error ?? 'Failed to delete pool UPI.' });
+      } else {
+        setPoolFeedback({ kind: 'ok', text: `Removed ${poolItem.vpa} from pool.` });
+      }
+    } catch {
+      setPoolFeedback({ kind: 'error', text: 'Failed to delete pool UPI. Please retry.' });
+    } finally {
+      setPoolActionBusyId(null);
+    }
   };
 
   const handleNotificationSubmit = async (e: React.FormEvent) => {
@@ -494,33 +640,48 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
     const cleanTitle = notifTitle.trim();
     const cleanMessage = notifMessage.trim();
     if (!cleanTitle || !cleanMessage) {
-      setNotifFeedback('Please provide both a notification title and message.');
+      setNotifFeedback({
+        kind: 'error',
+        text: 'Please provide both a notification title and message.',
+      });
       return;
     }
     const chosenUserId = notifTargetUserId || users[0]?.id;
     if (notifTargetMode === 'user' && !chosenUserId) {
-      setNotifFeedback('Please select a target user.');
+      setNotifFeedback({ kind: 'error', text: 'Please select a target user.' });
       return;
     }
     setNotifSending(true);
-    setNotifFeedback('');
+    setNotifFeedback(null);
     try {
-      await onSendNotification({
+      const res = await onSendNotification({
         targetMode: notifTargetMode,
         targetUserId: notifTargetMode === 'user' ? chosenUserId : undefined,
         category: notifCategory,
         title: cleanTitle,
         message: cleanMessage,
       });
+      if (res && res.ok === false) {
+        setNotifFeedback({
+          kind: 'error',
+          text: res.error ?? 'Failed to deliver notification. Please retry.',
+        });
+        return;
+      }
       setNotifTitle('');
       setNotifMessage('');
-      setNotifFeedback(
-        notifTargetMode === 'all'
-          ? `Broadcast notification sent to ${users.length} users.`
-          : 'Targeted notification sent to user.'
-      );
+      setNotifFeedback({
+        kind: 'ok',
+        text:
+          notifTargetMode === 'all'
+            ? `Broadcast notification sent to ${res?.sentCount ?? users.length} users.`
+            : 'Targeted notification sent to user.',
+      });
     } catch {
-      setNotifFeedback('Failed to deliver notification. Please retry.');
+      setNotifFeedback({
+        kind: 'error',
+        text: 'Failed to deliver notification. Please retry.',
+      });
     } finally {
       setNotifSending(false);
     }
@@ -529,12 +690,13 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
   const saveFeedSettings = async (overrides?: {
     pointDiscountEnabled?: boolean;
     successMessage?: string;
+    configOverride?: OrderFeedConfig;
   }) => {
     if (!onSaveOrderFeedConfig) return;
-    const minCountVal = Number(feedMinCountStr);
-    const maxCountVal = Number(feedMaxCountStr);
-    const minVal = Number(feedMinStr);
-    const maxVal = Number(feedMaxStr);
+    const minCountVal = overrides?.configOverride?.minVisibleOrderCount ?? Number(feedMinCountStr);
+    const maxCountVal = overrides?.configOverride?.maxVisibleOrderCount ?? Number(feedMaxCountStr);
+    const minVal = overrides?.configOverride?.minOrderAmountInr ?? Number(feedMinStr);
+    const maxVal = overrides?.configOverride?.maxOrderAmountInr ?? Number(feedMaxStr);
     if (
       !Number.isFinite(minCountVal) ||
       !Number.isFinite(maxCountVal) ||
@@ -544,12 +706,20 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
       !Number.isFinite(minVal) ||
       !Number.isFinite(maxVal) ||
       minVal < 100 ||
-      maxVal < minVal
+      minVal > 500000 ||
+      maxVal < minVal ||
+      maxVal > 1000000
     ) {
-      setFeedFeedback('Check values: order count range must be 1–30 (min <= max) and min INR >= ₹100.');
+      setFeedFeedback({
+        kind: 'error',
+        text: 'Check values: order count must be 1–30 (min ≤ max), min INR ₹100–₹5,00,000, and max INR ≥ min up to ₹10,00,000.',
+      });
       return;
     }
-    const nextPoint = overrides?.pointDiscountEnabled ?? feedPointDiscountEnabled;
+    const nextPoint =
+      overrides?.pointDiscountEnabled ??
+      overrides?.configOverride?.pointDiscountEnabled ??
+      feedPointDiscountEnabled;
     const sanitized = sanitizeOrderFeedConfig({
       minVisibleOrderCount: minCountVal,
       maxVisibleOrderCount: maxCountVal,
@@ -559,15 +729,29 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
       pointDiscountEnabled: nextPoint,
     });
     setFeedSaving(true);
-    setFeedFeedback('');
+    setFeedFeedback(null);
     try {
-      await onSaveOrderFeedConfig(sanitized);
-      setFeedFeedback(
-        overrides?.successMessage ??
-          `Saved: ${sanitized.minVisibleOrderCount}–${sanitized.maxVisibleOrderCount} dynamic INR orders · ₹${sanitized.minOrderAmountInr.toLocaleString('en-IN')}–₹${sanitized.maxOrderAmountInr.toLocaleString('en-IN')} · Point System ${sanitized.pointDiscountEnabled ? 'ON' : 'OFF'}.`
-      );
+      const res = await onSaveOrderFeedConfig(sanitized);
+      if (res && res.ok === false) {
+        setFeedFeedback({
+          kind: 'error',
+          text: res.error ?? 'Could not save live INR order settings.',
+        });
+        return false;
+      }
+      setFeedFeedback({
+        kind: 'ok',
+        text:
+          overrides?.successMessage ??
+          `Saved: ${sanitized.minVisibleOrderCount}–${sanitized.maxVisibleOrderCount} live INR orders · ₹${sanitized.minOrderAmountInr.toLocaleString('en-IN')}–₹${sanitized.maxOrderAmountInr.toLocaleString('en-IN')} · Point System ${sanitized.pointDiscountEnabled ? 'ON' : 'OFF'}.`,
+      });
+      return true;
     } catch {
-      setFeedFeedback('Could not update live INR order settings.');
+      setFeedFeedback({
+        kind: 'error',
+        text: 'Could not update live INR order settings.',
+      });
+      return false;
     } finally {
       setFeedSaving(false);
     }
@@ -580,14 +764,18 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
 
   const handleTogglePointSystem = async () => {
     if (!onSaveOrderFeedConfig || feedSaving) return;
-    const nextEnabled = !feedPointDiscountEnabled;
+    const prevEnabled = feedPointDiscountEnabled;
+    const nextEnabled = !prevEnabled;
     setFeedPointDiscountEnabled(nextEnabled);
-    await saveFeedSettings({
+    const saved = await saveFeedSettings({
       pointDiscountEnabled: nextEnabled,
       successMessage: nextEnabled
         ? 'Point System turned ON: ₹0.01–₹0.10 reward applied on paying screens app-wide.'
         : 'Point System turned OFF: exact order amount shown on paying screens.',
     });
+    if (!saved) {
+      setFeedPointDiscountEnabled(prevEnabled);
+    }
   };
 
   const statusColorClass = (status: UserAccountStatus) => {
@@ -1166,6 +1354,19 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
             <span>Individual Block/Unblock freezes or restores account &amp; wallet access</span>
           </div>
 
+          {userListFeedback && (
+            <p
+              role={userListFeedback.kind === 'error' ? 'alert' : 'status'}
+              className={`p-3 rounded-xl border text-xs font-semibold ${
+                userListFeedback.kind === 'error'
+                  ? 'bg-red-50 border-red-200 text-red-700'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              }`}
+            >
+              {userListFeedback.text}
+            </p>
+          )}
+
           <div
             className="rounded-2xl bg-white border border-neutral-200 shadow-xs overflow-hidden"
             data-testid="admin-users-table"
@@ -1302,11 +1503,12 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                         {!isProtected && (
                           <button
                             type="button"
+                            disabled={userActionBusyId === u.id}
                             onClick={() => handleToggleBlockUser(u)}
                             aria-pressed={isBlocked}
                             aria-label={isBlocked ? `Unblock ${u.name}` : `Block ${u.name}`}
                             data-testid={`admin-block-toggle-${u.id}`}
-                            className={`min-h-[38px] px-2.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+                            className={`min-h-[38px] px-2.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap transition-colors disabled:opacity-50 ${
                               isBlocked
                                 ? 'bg-emerald-50 border-emerald-300 text-emerald-700 hover:bg-emerald-100'
                                 : 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
@@ -1340,19 +1542,21 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                           u.accountStatus !== 'banned' ? (
                             <button
                               type="button"
+                              disabled={userActionBusyId === u.id}
                               onClick={() =>
-                                onUpdateUser(
-                                  u.id,
+                                void runUserListUpdate(
+                                  u,
                                   {
                                     accountStatus: 'banned',
                                     walletFrozen: true,
                                     statusReason: BANNED_ACCOUNT_MESSAGE,
                                   },
-                                  'Banned account & froze wallet'
+                                  'Banned account & froze wallet',
+                                  `${u.name} banned and wallet frozen.`
                                 )
                               }
                               aria-label={`Ban ${u.name}`}
-                              className="min-h-[38px] px-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
+                              className="min-h-[38px] px-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 disabled:opacity-50 text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
                             >
                               <Ban className="w-3.5 h-3.5" />
                               <span>Ban</span>
@@ -1360,19 +1564,21 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                           ) : (
                             <button
                               type="button"
+                              disabled={userActionBusyId === u.id}
                               onClick={() =>
-                                onUpdateUser(
-                                  u.id,
+                                void runUserListUpdate(
+                                  u,
                                   {
                                     accountStatus: 'active',
                                     walletFrozen: false,
                                     statusReason: undefined,
                                   },
-                                  'Restored banned account to Active'
+                                  'Restored banned account to Active',
+                                  `${u.name} restored to Active.`
                                 )
                               }
                               aria-label={`Activate ${u.name}`}
-                              className="min-h-[38px] px-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
+                              className="min-h-[38px] px-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
                             >
                               <UserCheck className="w-3.5 h-3.5" />
                               <span>Activate</span>
@@ -1526,10 +1732,14 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
 
             {notifFeedback && (
               <p
-                role="status"
-                className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-900"
+                role={notifFeedback.kind === 'error' ? 'alert' : 'status'}
+                className={`p-3 rounded-xl border text-xs font-semibold ${
+                  notifFeedback.kind === 'error'
+                    ? 'bg-red-50 border-red-200 text-red-700'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                }`}
               >
-                {notifFeedback}
+                {notifFeedback.text}
               </p>
             )}
 
@@ -1707,10 +1917,14 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
 
             {feedFeedback && (
               <p
-                role="status"
-                className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-900"
+                role={feedFeedback.kind === 'error' ? 'alert' : 'status'}
+                className={`p-3 rounded-xl border text-xs font-semibold ${
+                  feedFeedback.kind === 'error'
+                    ? 'bg-red-50 border-red-200 text-red-700'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                }`}
               >
-                {feedFeedback}
+                {feedFeedback.text}
               </p>
             )}
 
@@ -1725,6 +1939,7 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
               </button>
               <button
                 type="button"
+                disabled={feedSaving}
                 onClick={() => {
                   setFeedMinCountStr(String(DEFAULT_ORDER_FEED_CONFIG.minVisibleOrderCount));
                   setFeedMaxCountStr(String(DEFAULT_ORDER_FEED_CONFIG.maxVisibleOrderCount));
@@ -1733,8 +1948,12 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                   setFeedPointDiscountEnabled(
                     Boolean(DEFAULT_ORDER_FEED_CONFIG.pointDiscountEnabled)
                   );
+                  setFeedFeedback({
+                    kind: 'ok',
+                    text: 'Default values loaded. Click "Save Live Order Settings" to apply.',
+                  });
                 }}
-                className="min-h-[44px] px-4 rounded-xl bg-neutral-50 border border-neutral-200 hover:border-amber-400 text-xs font-semibold text-neutral-700"
+                className="min-h-[44px] px-4 rounded-xl bg-neutral-50 border border-neutral-200 hover:border-amber-400 disabled:opacity-50 text-xs font-semibold text-neutral-700"
               >
                 Reset to Defaults
               </button>
@@ -1792,6 +2011,19 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
               </p>
             </div>
 
+            {poolFeedback && (
+              <p
+                role={poolFeedback.kind === 'error' ? 'alert' : 'status'}
+                className={`p-3 rounded-xl border text-xs font-semibold ${
+                  poolFeedback.kind === 'error'
+                    ? 'bg-red-50 border-red-200 text-red-700'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                }`}
+              >
+                {poolFeedback.text}
+              </p>
+            )}
+
             {pool.map((p) => (
               <div
                 key={p.id}
@@ -1819,20 +2051,21 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => onTogglePoolUpi(p.id)}
-                    className={`min-h-[38px] px-3 rounded-xl border text-xs font-bold ${
+                    disabled={poolActionBusyId === p.id}
+                    onClick={() => void runTogglePoolUpi(p)}
+                    className={`min-h-[38px] px-3 rounded-xl border text-xs font-bold disabled:opacity-50 ${
                       p.active
                         ? 'bg-neutral-50 border-neutral-200 text-neutral-800 hover:border-amber-400'
                         : 'bg-[#FFD600] border-[#FFD600] text-[#0A0A0A]'
                     }`}
                   >
-                    {p.active ? 'Pause' : 'Enable'}
+                    {poolActionBusyId === p.id ? 'Saving...' : p.active ? 'Pause' : 'Enable'}
                   </button>
                   <button
                     type="button"
-                    onClick={() => onDeletePoolUpi(p.id)}
+                    onClick={() => void runDeletePoolUpi(p)}
                     aria-label={`Delete pool UPI ${p.vpa}`}
-                    disabled={pool.length <= 1}
+                    disabled={pool.length <= 1 || poolActionBusyId === p.id}
                     className="min-h-[38px] min-w-[38px] rounded-xl bg-neutral-50 border border-neutral-200 hover:border-red-300 text-neutral-500 hover:text-red-600 disabled:opacity-40 flex items-center justify-center"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -1900,8 +2133,9 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
               <input
                 id="pool-limit-input"
                 type="number"
-                min={50000}
-                step={50000}
+                min={1000}
+                max={100000000}
+                step={1000}
                 value={newDailyLimit}
                 onChange={(e) => setNewDailyLimit(e.target.value)}
                 className="w-full min-h-[44px] px-3.5 rounded-xl bg-neutral-50 border border-neutral-200 focus:border-amber-500 text-xs font-mono text-neutral-950 outline-none"
@@ -1916,10 +2150,11 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
 
             <button
               type="submit"
-              className="w-full min-h-[46px] rounded-xl bg-[#FFD600] hover:bg-[#FFC107] text-[#0A0A0A] text-xs font-bold inline-flex items-center justify-center gap-1.5"
+              disabled={poolAdding}
+              className="w-full min-h-[46px] rounded-xl bg-[#FFD600] hover:bg-[#FFC107] disabled:opacity-50 text-[#0A0A0A] text-xs font-bold inline-flex items-center justify-center gap-1.5"
             >
               <Plus className="w-4 h-4" />
-              <span>Add UPI ID to Pool</span>
+              <span>{poolAdding ? 'Adding...' : 'Add UPI ID to Pool'}</span>
             </button>
           </form>
         </section>
@@ -2239,31 +2474,45 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                 </div>
               )}
 
+              {modalActionFeedback && (
+                <p
+                  role={modalActionFeedback.kind === 'error' ? 'alert' : 'status'}
+                  className={`p-2.5 rounded-xl border text-xs font-semibold ${
+                    modalActionFeedback.kind === 'error'
+                      ? 'bg-red-50 border-red-200 text-red-700'
+                      : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  }`}
+                >
+                  {modalActionFeedback.text}
+                </p>
+              )}
+
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <button
                   type="button"
+                  disabled={modalActionBusy}
                   onClick={() =>
-                    onUpdateUser(
-                      managedUser.id,
+                    void runModalUserUpdate(
                       { accountStatus: 'active', walletFrozen: false, statusReason: undefined },
-                      'Activated user & unfroze wallet'
+                      'Activated user & unfroze wallet',
+                      'User account activated and wallet unfrozen.'
                     )
                   }
-                  className="min-h-[40px] rounded-xl bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-700 text-xs font-bold"
+                  className="min-h-[40px] rounded-xl bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 disabled:opacity-50 text-emerald-700 text-xs font-bold"
                 >
                   Activate
                 </button>
                 <button
                   type="button"
-                  disabled={isProtectedAdminUser(managedUser)}
+                  disabled={modalActionBusy || isProtectedAdminUser(managedUser)}
                   onClick={() =>
-                    onUpdateUser(
-                      managedUser.id,
+                    void runModalUserUpdate(
                       {
                         accountStatus: 'blocked',
                         statusReason: moderationReason.trim() || RESTRICTED_ACCOUNT_MESSAGE,
                       },
-                      'Blocked user account'
+                      'Blocked user account',
+                      'User account blocked.'
                     )
                   }
                   className="min-h-[40px] rounded-xl bg-amber-50 border border-amber-300 hover:bg-amber-100 disabled:opacity-40 disabled:cursor-not-allowed text-amber-800 text-xs font-bold"
@@ -2272,16 +2521,16 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={isProtectedAdminUser(managedUser)}
+                  disabled={modalActionBusy || isProtectedAdminUser(managedUser)}
                   onClick={() =>
-                    onUpdateUser(
-                      managedUser.id,
+                    void runModalUserUpdate(
                       {
                         accountStatus: 'banned',
                         walletFrozen: true,
                         statusReason: moderationReason.trim() || BANNED_ACCOUNT_MESSAGE,
                       },
-                      'Banned user account & froze wallet'
+                      'Banned user account & froze wallet',
+                      'User account banned and wallet frozen.'
                     )
                   }
                   className="min-h-[40px] rounded-xl bg-red-50 border border-red-200 hover:bg-red-100 disabled:opacity-40 disabled:cursor-not-allowed text-red-700 text-xs font-bold"
@@ -2290,12 +2539,12 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={isProtectedAdminUser(managedUser) && !managedUser.walletFrozen}
+                  disabled={modalActionBusy || (isProtectedAdminUser(managedUser) && !managedUser.walletFrozen)}
                   onClick={() =>
-                    onUpdateUser(
-                      managedUser.id,
+                    void runModalUserUpdate(
                       { walletFrozen: !managedUser.walletFrozen },
-                      managedUser.walletFrozen ? 'Unfroze user wallet' : 'Froze user wallet'
+                      managedUser.walletFrozen ? 'Unfroze user wallet' : 'Froze user wallet',
+                      managedUser.walletFrozen ? 'User wallet unfrozen.' : 'User wallet frozen.'
                     )
                   }
                   className="min-h-[40px] rounded-xl bg-white border border-neutral-200 hover:border-amber-400 disabled:opacity-40 disabled:cursor-not-allowed text-neutral-950 text-xs font-bold inline-flex items-center justify-center gap-1"
@@ -2376,21 +2625,48 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="submit"
-                  className="min-h-[42px] px-4 rounded-xl bg-[#FFD600] hover:bg-[#FFC107] text-[#0A0A0A] text-xs font-bold"
+                  disabled={modalActionBusy}
+                  className="min-h-[42px] px-4 rounded-xl bg-[#FFD600] hover:bg-[#FFC107] disabled:opacity-50 text-[#0A0A0A] text-xs font-bold"
                 >
-                  Apply INR Balance Change
+                  {modalActionBusy ? 'Updating...' : 'Apply INR Balance Change'}
                 </button>
 
                 {managedUser.registeredDeviceId && onResetDeviceLock && (
                   <button
                     type="button"
+                    disabled={modalActionBusy}
                     onClick={() => {
-                      void onResetDeviceLock(
-                        managedUser.registeredDeviceId as string,
-                        managedUser.id
-                      );
+                      void (async () => {
+                        setModalActionBusy(true);
+                        setModalActionFeedback(null);
+                        try {
+                          const res = await onResetDeviceLock(
+                            managedUser.registeredDeviceId as string,
+                            managedUser.id,
+                            managedUser.name
+                          );
+                          if (res && res.ok === false) {
+                            setModalActionFeedback({
+                              kind: 'error',
+                              text: res.error ?? 'Failed to unlock device lock.',
+                            });
+                          } else {
+                            setModalActionFeedback({
+                              kind: 'ok',
+                              text: 'Device lock cleared and removed from profile.',
+                            });
+                          }
+                        } catch {
+                          setModalActionFeedback({
+                            kind: 'error',
+                            text: 'Failed to unlock device lock. Please retry.',
+                          });
+                        } finally {
+                          setModalActionBusy(false);
+                        }
+                      })();
                     }}
-                    className="min-h-[40px] px-3 rounded-xl bg-amber-50 border border-amber-300 hover:bg-amber-100 text-xs font-bold text-amber-900 inline-flex items-center gap-1"
+                    className="min-h-[40px] px-3 rounded-xl bg-amber-50 border border-amber-300 hover:bg-amber-100 disabled:opacity-50 text-xs font-bold text-amber-900 inline-flex items-center gap-1"
                   >
                     <Unlock className="w-3.5 h-3.5" />
                     <span>Unlock Device Lock</span>
@@ -2430,7 +2706,7 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                   />
                 </div>
                 <div>
-                  <label htmlFor="admin-edit-email" className="block text-neutral-600 mb-1">Email</label>
+                  <label htmlFor="admin-edit-email" className="block text-neutral-600 mb-1">Email (Profile display only)</label>
                   <input
                     id="admin-edit-email"
                     type="email"
@@ -2525,9 +2801,10 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="submit"
-                  className="min-h-[42px] px-5 rounded-xl bg-[#FFD600] hover:bg-[#FFC107] text-[#0A0A0A] text-xs font-bold"
+                  disabled={modalActionBusy}
+                  className="min-h-[42px] px-5 rounded-xl bg-[#FFD600] hover:bg-[#FFC107] disabled:opacity-50 text-[#0A0A0A] text-xs font-bold"
                 >
-                  Save Profile &amp; Limits
+                  {modalActionBusy ? 'Saving...' : 'Save Profile & Limits'}
                 </button>
                 <button
                   type="button"

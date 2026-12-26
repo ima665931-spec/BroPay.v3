@@ -699,38 +699,25 @@ export function generateLiveOrder(
   const sideRoll = (seq * 7 + Math.floor(seedFloat * 100)) % 20;
   const side: LiveOrderSide = sideRoll < 11 ? 'BUY' : sideRoll < 16 ? 'SELL' : 'SIP';
 
-  const matchingInrTiers = AMOUNT_TIERS.filter(
-    (amt) => amt >= cfg.minOrderAmountInr && amt <= cfg.maxOrderAmountInr
-  );
-
   // Random integer offset (not forced to multiples of 10) so amounts look natural (e.g. 795, 1243, 2867)
   const fineJitter = ((Math.floor(seedFloat * 997) + seq * 37) % 489) + 1;
+  const span = Math.max(0, cfg.maxOrderAmountInr - cfg.minOrderAmountInr);
+  const hasCustomBounds =
+    cfg.minOrderAmountInr !== DEFAULT_ORDER_FEED_CONFIG.minOrderAmountInr ||
+    cfg.maxOrderAmountInr !== DEFAULT_ORDER_FEED_CONFIG.maxOrderAmountInr;
 
   let rawAmount: number;
-  if (
-    !config &&
-    cfg.minOrderAmountInr === DEFAULT_ORDER_FEED_CONFIG.minOrderAmountInr &&
-    cfg.maxOrderAmountInr === DEFAULT_ORDER_FEED_CONFIG.maxOrderAmountInr
-  ) {
+  if (span === 0) {
+    rawAmount = cfg.minOrderAmountInr;
+  } else if (!hasCustomBounds) {
     const baseTier =
       AMOUNT_TIERS[(seq * 5 + Math.floor(seedFloat * 31)) % AMOUNT_TIERS.length];
     rawAmount = Math.max(plan.minAmount ?? 500, baseTier + fineJitter);
-  } else if (matchingInrTiers.length > 0) {
-    const baseTier =
-      matchingInrTiers[(seq * 5 + Math.floor(seedFloat * 31)) % matchingInrTiers.length];
-    const maxStep = Math.max(0, cfg.maxOrderAmountInr - baseTier);
-    const variance = Math.min(maxStep, fineJitter);
-    rawAmount = Math.max(
-      cfg.minOrderAmountInr,
-      Math.min(cfg.maxOrderAmountInr, baseTier + variance)
-    );
   } else {
-    const span = Math.max(0, cfg.maxOrderAmountInr - cfg.minOrderAmountInr);
-    const offset = Math.round(seedFloat * span);
-    rawAmount = Math.max(
-      cfg.minOrderAmountInr,
-      Math.min(cfg.maxOrderAmountInr, cfg.minOrderAmountInr + offset)
-    );
+    // Spread natural integer amounts uniformly across the entire admin-configured [min, max] range
+    const hash = Math.imul(((seq + 1) * 2654435761) ^ Math.round(seedFloat * 1000003), 1597334677) >>> 0;
+    const mix = hash / 4294967296;
+    rawAmount = cfg.minOrderAmountInr + Math.round(mix * span);
   }
 
   const amount = Math.round(
